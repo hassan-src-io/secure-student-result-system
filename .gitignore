@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+
+# keys, database and one-time codes must never be committed
+data/
+*.pem
+result_sheet_*.json
+*.pcapng
