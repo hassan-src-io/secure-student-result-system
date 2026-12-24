@@ -15,7 +15,7 @@ The project has four main actors:
 
 The system uses:
 
-- Python console client
+- Python client, as windows or in the console
 - Python socket server
 - SQLite database
 - TLS network encryption
@@ -38,7 +38,9 @@ Important files:
 | `otp_viewer.py` | Simulates an SMS or email OTP receiver |
 | `verify_sheet.py` | Verifies and displays a signed result sheet offline |
 | `sql_injection_lab.py` | Demonstrates vulnerable and secure SQL separately |
-| `LAB_GUIDE.md` | Instructions for SQL, Nmap, Wireshark and tampering demonstrations |
+| `gui.py` | Server, Phone and Client windows for the demonstration |
+| `Start Demo.bat` | Opens the three windows with a double-click |
+| `DEMO_GUIDE.md`, `DEMO_GUIDE.pdf` | Demonstration steps, divided between the four group members |
 | `demo.py` | Runs a self-check of the security controls |
 
 ---
@@ -46,9 +48,9 @@ Important files:
 # 2. Overall Architecture
 
 ```text
-Console Client
+Client (window or console)
       |
-      | JSON messages over TLS or lab plaintext TCP
+      | JSON messages over TLS
       v
 Socket and TLS Server
       |
@@ -71,8 +73,18 @@ SQLite Database + Cryptographic Keys
 - Displays role-specific menus.
 - Sends JSON objects over a TCP connection.
 - Uses password masking where supported.
-- Uses TLS in normal mode.
+- Always uses TLS.
 - Uses the RSA public key to verify offline result sheets.
+
+## Demonstration windows
+
+`gui.py` opens three separate programs:
+
+- **Server window:** starts and stops the server, and explains which check each request passed or failed.
+- **Phone window:** shows the one-time codes, like an SMS on a staff member's phone.
+- **Client window:** log in with a menu for each role, and a second tab with the attacks and checks.
+
+The windows add no security rules of their own. The Client window sends the same requests over the same TLS connection as `client.py`, and the server runs the same code from `server.py` and `security.py`.
 
 ## Server
 
@@ -258,8 +270,6 @@ The initialization code refuses to modify an existing non-empty `data` directory
 
 ## Step 1: Client connects
 
-Normal mode:
-
 ```text
 Client
   -> TCP connection to 127.0.0.1:5443
@@ -305,7 +315,7 @@ The server:
 
 Unknown users are checked against a dummy bcrypt hash. This makes unknown-user and known-user login checks take similar bcrypt costs.
 
-Both success and failure receive the generic client result:
+Every failed password login receives the same generic answer, whatever the reason:
 
 ```text
 Wrong username or password, or the account is locked.
@@ -337,7 +347,7 @@ Store only the OTP hash and expiry
 Write code to otp_outbox.txt
         |
         v
-otp_viewer.py displays it
+Phone window (or otp_viewer.py) displays it
         |
         v
 User sends code
@@ -950,9 +960,9 @@ OTP failures:
 - Lock period: five minutes
 - Counter: stored per account
 
-The user receives a generic error.
+After a wrong password, the user receives only a generic error. After a wrong OTP, the user is told how many tries are left, because the password was already correct.
 
-The audit log contains the exact private reason.
+The audit log contains the exact reason.
 
 Lockout reduces guessing but can also allow attackers to deny access to other users by intentionally causing lockouts.
 
@@ -982,7 +992,7 @@ This prevents stale sessions surviving deactivation or password changes.
 
 ## 6.19 TLS
 
-Normal mode uses:
+The connection uses:
 
 - TLS 1.2 minimum
 - TCP port 5443
@@ -997,15 +1007,7 @@ TLS provides:
 - Data integrity
 - Protection against passive interception
 
-The lab also has an intentionally weak mode:
-
-- Plain TCP
-- Port 5000
-- No TLS
-
-It is restricted to loopback or private lab addresses.
-
-It must not be used on public or college production networks.
+The server has no unencrypted mode. A client that does not use TLS cannot talk to it.
 
 ---
 
@@ -1097,8 +1099,9 @@ It does not encrypt the entire SQLite database file.
 
 Metadata remains visible:
 
-- Student IDs
-- Course IDs
+- Internal database IDs of students and courses (not the student ID numbers)
+- Full names
+- Course codes and titles
 - Update timestamps
 - Usernames
 - Roles
@@ -1167,35 +1170,22 @@ The reason is stored in the audit log.
 
 ---
 
-# 7. Before-and-After Lab Demonstration
+# 7. Demonstration
 
-## Weak mode
+Double-click `Start Demo.bat`, then press **Reset demo data** and **Start server** in the Server window. `DEMO_GUIDE.md` has the full steps for each presenter.
 
-Running with `--lab-v1` enables:
+| Topic | Where in the Client window | What it shows |
+|---|---|---|
+| Hashing and AES | Attacker and checks > Steal the database | Only bcrypt hashes and ciphertext are in the file |
+| MFA | Log in as a teacher or the admin | The password alone is not enough; three wrong codes lock the account |
+| RBAC | Teacher > Try an admin action | Refused at the role check |
+| Ownership | Teacher > Enter marks, with `MT-201` as `t.khan` | Refused at the ownership check |
+| RSA signature | Admin > Sign results, then Attacker and checks > Forge a result sheet | The original is valid, the changed copy is invalid |
+| Integrity hash | Attacker and checks > Change a mark secretly, then Admin > Integrity check | The changed row is reported as `TAMPERED` |
+| SQL injection | Attacker and checks > SQL injection: search | v1 leaks every result, v2 returns nothing |
+| Audit log | Admin > Audit log | Logins, changes, signatures and refusals |
 
-- Plain TCP
-- SQL-injection demonstration actions
-- No TLS
-- Port 5000
-- Extra ports 5001 and 5002
-
-It is restricted to loopback or private lab addresses.
-
-## Hardened mode
-
-Running normally enables:
-
-- TLS
-- Parameterized SQL
-- Authentication and session enforcement
-- Role and ownership authorization
-- Encryption and integrity checks
-- Signed result sheets
-- Audit logging
-
-Only port 5443 is opened.
-
-Before and after findings can be recorded with Nmap and Wireshark.
+`demo.py`, or **Run all checks** in the Client window, tests every topic automatically.
 
 ---
 
@@ -1300,7 +1290,7 @@ Accounting records security-relevant events.
 Suppose Omar wants to view his marks:
 
 ```text
-Omar starts client.py
+Omar opens the client
         |
         v
 Client opens TLS connection to port 5443
@@ -1448,7 +1438,7 @@ It has these limitations:
 - Account lockout can enable denial of service.
 - There is no multi-user approval workflow.
 - There is no cloud or distributed high-availability layer.
-- The lab weak mode is intentionally insecure and should never be exposed publicly.
+- The weak v1 queries in `sql_injection_lab.py` are intentionally insecure and must never be copied into the real system.
 
 ---
 
