@@ -1,8 +1,6 @@
 """Socket server for the Secure Student Result System.
 
-    python server.py               hardened: TLS on one port (5443)
-    python server.py --lab-v1      deliberately weak, for the Nmap, Wireshark and
-                                   SQL injection demonstrations only
+    python server.py               TLS on port 5443
 
 Protocol: one JSON object per line in each direction. Every request goes through
 Service.handle(), which checks the login, the OTP and the role before any
@@ -10,7 +8,6 @@ handler can touch the data.
 """
 
 import argparse
-import ipaddress
 import json
 import re
 import socket
@@ -28,8 +25,6 @@ from security import KeyRing, TamperedError
 
 DEFAULT_DATA = Path(__file__).resolve().parent / "data"
 TLS_PORT = 5443
-PLAIN_PORT = 5000
-UNNEEDED_PORTS = {5001: b"SRS debug console v1 (no login)\n", 5002: b"SRS backup service v1\n"}
 
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_CONNECTIONS = 50
@@ -643,10 +638,9 @@ PERMISSIONS = {
 class ResultServer:
     """Accepts connections and passes each request line to the Service."""
 
-    def __init__(self, service, host, port, tls_context=None, lab=None):
+    def __init__(self, service, host, port, tls_context):
         self.service = service
         self.tls_context = tls_context
-        self.lab = lab  # the weak v1 functions; only ever set by --lab-v1
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._listener = listen(host, port)
         self.port = self._listener.getsockname()[1]
@@ -671,8 +665,7 @@ class ResultServer:
     def _serve(self, conn, address):
         try:
             conn.settimeout(10)
-            if self.tls_context:
-                conn = self.tls_context.wrap_socket(conn, server_side=True)
+            conn = self.tls_context.wrap_socket(conn, server_side=True)
             self._talk(conn, Session(address[0]))
         except OSError:
             pass  # dropped connection, failed TLS handshake or timeout
@@ -699,10 +692,7 @@ class ResultServer:
                     request = json.loads(line)
                 except (ValueError, RecursionError):
                     request = None
-                if self.lab and isinstance(request, dict) and request.get("action") in self.lab:
-                    response = self.lab[request["action"]](request)
-                else:
-                    response = self.service.handle(session, request)
+                response = self.service.handle(session, request)
                 self._send(conn, response)
 
     @staticmethod
@@ -733,93 +723,30 @@ def close_listener(listener):
     listener.close()
 
 
-class BannerPort:
-    """An unneeded open port for the 'before' Nmap scan: greets and hangs up."""
-
-    def __init__(self, host, port, banner):
-        self._listener = listen(host, port)
-        self._banner = banner
-        self.port = self._listener.getsockname()[1]
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True).start()
-
-    def stop(self):
-        close_listener(self._listener)
-
-    def _loop(self):
-        while True:
-            try:
-                conn, _ = self._listener.accept()
-            except OSError:
-                return
-            with conn:
-                try:
-                    conn.settimeout(2)
-                    conn.sendall(self._banner)
-                except OSError:
-                    pass
-
-
-def build_servers(service, data_dir, host, port, lab_v1=False):
-    if not lab_v1:
-        tls = security.server_tls_context(Path(data_dir) / "keys")
-        return [ResultServer(service, host, port, tls)]
-    import sql_injection_lab
-    servers = []
-    try:
-        servers.append(ResultServer(service, host, port, lab=sql_injection_lab.network_actions()))
-        for extra, banner in UNNEEDED_PORTS.items():
-            servers.append(BannerPort(host, extra, banner))
-    except OSError:
-        for server in servers:
-            server.stop()
-        raise
-    return servers
-
-
-def is_lab_address(host):
-    try:
-        address = ipaddress.ip_address("127.0.0.1" if host == "localhost" else host)
-    except ValueError:
-        return False
-    return address.is_private and not address.is_unspecified
-
-
 def main():
     parser = argparse.ArgumentParser(description="Secure Student Result System server")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on")
-    parser.add_argument("--port", type=int, help=f"default {TLS_PORT}, or {PLAIN_PORT} with --lab-v1")
+    parser.add_argument("--port", type=int, default=TLS_PORT)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="data folder")
-    parser.add_argument("--lab-v1", action="store_true",
-                        help="INSECURE: no TLS, unneeded ports, injectable v1 search")
     args = parser.parse_args()
 
     if not (args.data / "results.db").exists():
         sys.exit("No database found. Run 'python init_system.py' first.")
-    if args.lab_v1 and not is_lab_address(args.host):
-        sys.exit("--lab-v1 only runs on a loopback or private lab address.")
-    port = args.port or (PLAIN_PORT if args.lab_v1 else TLS_PORT)
     try:
         service = Service(args.data)
-        servers = build_servers(service, args.data, args.host, port, args.lab_v1)
+        tls = security.server_tls_context(args.data / "keys")
+        server = ResultServer(service, args.host, args.port, tls)
     except (OSError, ValueError, TypeError) as exc:
         sys.exit(f"The server could not start: {exc}")
-    for server in servers:
-        server.start()
-    if args.lab_v1:
-        print("*** INSECURE LAB MODE - no encryption, injectable v1 search ***")
-        print(f"Unneeded ports open: {', '.join(map(str, UNNEEDED_PORTS))}")
-    print(f"Listening on {args.host}:{port} ({'plain TCP' if args.lab_v1 else 'TLS'})."
-          " Press Ctrl+C to stop.", flush=True)
+    server.start()
+    print(f"Listening on {args.host}:{args.port} (TLS). Press Ctrl+C to stop.", flush=True)
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         print("Server stopped.")
     finally:
-        for server in servers:
-            server.stop()
+        server.stop()
         service.close()
 
 

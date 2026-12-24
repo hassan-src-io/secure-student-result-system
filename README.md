@@ -1,7 +1,7 @@
 # Secure Student Result System
 
-Information Security semester project: a Python socket server, a console client and a
-SQLite database, protected with hashing, MFA, RBAC, AES and RSA. All people and marks
+Information Security semester project: a Python socket server, a client (console or
+window) and a SQLite database, protected with hashing, MFA, RBAC, AES and RSA. All people and marks
 in it are invented.
 
 ## Install and run
@@ -13,6 +13,12 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python init_system.py
 ```
+
+Then double-click **Start Demo.bat** (or run `python gui.py`). It opens three windows: the
+server, which explains every request, the phone with the one-time codes, and the client. The
+attacks are buttons in the client window. If `.venv` or `data/` is missing, they are created.
+
+### Without the windows
 
 `init_system.py` creates `data/` with the keys, the database and the demo users. The demo
 usernames and passwords are in `DEMO_USERS` in that file. Then use three consoles:
@@ -33,13 +39,15 @@ To see every control working in one go, with PASS or FAIL for each:
 
 To run the tests: `.venv\Scripts\python -m unittest discover -s tests`
 
-The Nmap scans, Wireshark captures and VM set-up are in [LAB_GUIDE.md](LAB_GUIDE.md).
+The live presentation, divided between the four group members, is in
+[DEMO_GUIDE.md](DEMO_GUIDE.md).
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `server.py` | Socket server; login, OTP and role checks on every request |
+| `gui.py`, `Start Demo.bat` | Server, phone and client windows for the demonstration |
 | `client.py` | Console client with a menu for each role |
 | `database.py` | SQLite access; every query is parameterised |
 | `security.py` | Password hashing, OTP, AES, RSA signing and key wrapping, TLS |
@@ -60,7 +68,7 @@ The Nmap scans, Wireshark captures and VM set-up are in [LAB_GUIDE.md](LAB_GUIDE
 | AES | `KeyRing.encrypt` | AES-256-GCM for marks, ID numbers, the change log and stored sheets |
 | RSA | `KeyRing.sign_sheet`, `generate_keys` | RSA-PSS signatures; RSA-OAEP wraps the AES key |
 | SQL injection | `sql_injection_lab.py` | `' OR '1'='1` works on v1 and fails on v2 |
-| Network | `server.py --lab-v1` | Weak "before" server for Nmap and Wireshark |
+| TLS | `server_tls_context` | TLS 1.2 or newer; the client accepts only the server's own certificate |
 | Audit log | `audit_log` table | User, action, target, time; only the admin can read it |
 
 ### Choices that go beyond the proposal
@@ -82,7 +90,8 @@ still open it) and ignored by Git. To encrypt the private key files as well, set
 `SRS_KEY_PASSPHRASE` environment variable before `init_system.py` and before every server
 start. If you lose `data/keys`, the marks cannot be recovered.
 
-Clients on other machines need only `tls_cert.pem` and, to verify sheets,
+To serve other machines, run `init_system.py --server-name <server IP>` and
+`server.py --host <server IP>`. Those clients need only `tls_cert.pem` and, to verify sheets,
 `signing_public.pem`. Never copy the other key files.
 
 ## Limitations

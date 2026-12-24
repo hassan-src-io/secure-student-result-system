@@ -97,6 +97,7 @@ def restrict_to_owner(path):
     subprocess.run(
         ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:{rights}"],
         check=True, capture_output=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
 
 

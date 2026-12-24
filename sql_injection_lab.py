@@ -8,13 +8,12 @@ the real one.
 """
 
 import sqlite3
-import threading
 
 PAYLOAD = "' OR '1'='1"
 
 
 def lab_database():
-    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript("""
         CREATE TABLE users (username TEXT, password TEXT, role TEXT);
@@ -58,35 +57,6 @@ def v2_secure_login(conn, username, password):
 def v2_secure_search(conn, student):
     return conn.execute("SELECT student, course, marks FROM results WHERE student = ?",
                         (student,)).fetchall()
-
-
-def network_actions():
-    """v1 as server actions, so the attack can also be run over the network."""
-    conn = lab_database()
-    lock = threading.Lock()
-
-    def guarded(build_sql, run):
-        def action(request):
-            sql = ""
-            try:
-                with lock:
-                    sql = build_sql(request)
-                    return {"ok": True, "sql": sql, **run(request)}
-            except (sqlite3.Error, sqlite3.Warning, KeyError, TypeError, ValueError) as exc:
-                return {"ok": False, "sql": sql, "error": str(exc)}
-        return action
-
-    def login(request):
-        row = v1_vulnerable_login(conn, request["username"], request["password"])
-        return {"user": dict(row) if row else None}
-
-    def search(request):
-        return {"rows": [dict(r) for r in v1_vulnerable_search(conn, request["student"])]}
-
-    return {
-        "v1_login": guarded(lambda r: v1_login_sql(r["username"], r["password"]), login),
-        "v1_search": guarded(lambda r: v1_search_sql(r["student"]), search),
-    }
 
 
 def main():

@@ -4,24 +4,18 @@
     python demo.py --pause    wait for Enter between topics (live presentation)
 
 Uses a temporary copy with demo data; the real data folder is never touched.
-The port check and traffic recording below are small stand-ins so the demo runs
-anywhere. The Nmap and Wireshark evidence is made as described in LAB_GUIDE.md.
 """
 
 import argparse
 import copy
-import socket
 import sqlite3
 import sys
 import tempfile
-import threading
 from contextlib import closing
 from pathlib import Path
 
 import security
-import server
 import sql_injection_lab
-from client import Connection
 from init_system import DEMO_USERS, initialise
 from server import Service, Session
 
@@ -158,32 +152,6 @@ class Demo:
             Session(), "login", username="admin", password=attack)["ok"])
         conn.close()
 
-    def network(self):
-        for lab in (True, False):
-            label = "v1, plain" if lab else "v2, TLS"
-            port = server.PLAIN_PORT if lab else server.TLS_PORT
-            try:
-                servers = server.build_servers(self.service, self.data, "127.0.0.1", port, lab)
-            except OSError as exc:
-                check(f"{label}: the lab ports are free (stop any running server.py): {exc}", False)
-                continue
-            for item in servers:
-                item.start()
-            try:
-                seen = record_result_request(
-                    port, None if lab else self.key_dir / security.TLS_CERT)
-            finally:
-                for item in servers:
-                    item.stop()
-            print(f"  {label}: open ports {[item.port for item in servers]}")
-            print(f"    on the wire: {seen[:70]!r}...")
-            readable = PASSWORDS["s.ahmed"].encode() in seen, b'"midterm"' in seen
-            if lab:
-                check("plain traffic shows the password and the marks", all(readable))
-            else:
-                check("TLS traffic shows neither", not any(readable))
-                check("the hardened server opens one port", len(servers) == 1)
-
     def audit(self):
         entries = self.send(self.login("admin"), "audit_log", limit=500)["entries"]
         for e in entries[:8]:
@@ -195,42 +163,10 @@ class Demo:
             ("audit_log", "DENIED")} <= found)
 
 
-def record_result_request(port, cert):
-    """Log in and fetch results through a relay that records all the bytes."""
-    seen = bytearray()
-
-    def copy_bytes(source, sink):
-        try:
-            while data := source.recv(4096):
-                seen.extend(data)
-                sink.sendall(data)
-            sink.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-
-    def relay():
-        near, _ = listener.accept()
-        with near, socket.create_connection(("127.0.0.1", port)) as far:
-            back = threading.Thread(target=copy_bytes, args=(far, near), daemon=True)
-            back.start()
-            copy_bytes(near, far)
-            back.join(5)
-
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        worker = threading.Thread(target=relay, daemon=True)
-        worker.start()
-        connection = Connection("127.0.0.1", listener.getsockname()[1], cert)
-        connection.request("login", username="s.ahmed", password=PASSWORDS["s.ahmed"])
-        connection.request("view_results")
-        connection.close()
-        worker.join(5)
-    return bytes(seen)
-
-
 TOPICS = [("Hashing", Demo.hashing), ("MFA", Demo.mfa), ("RBAC", Demo.rbac),
           ("AES-256-GCM", Demo.aes), ("Integrity hash", Demo.integrity),
           ("RSA signatures and key wrapping", Demo.rsa), ("SQL injection", Demo.sql_injection),
-          ("Ports and network traffic", Demo.network), ("Audit log", Demo.audit)]
+          ("Audit log", Demo.audit)]
 
 
 def main():

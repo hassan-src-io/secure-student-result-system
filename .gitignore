@@ -6,4 +6,3 @@ __pycache__/
 data/
 *.pem
 result_sheet_*.json
-*.pcapng

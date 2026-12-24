@@ -1,7 +1,6 @@
 """Console client with a menu for each role.
 
-    python client.py               connect to the hardened server (TLS)
-    python client.py --lab-v1      connect to 'server.py --lab-v1' (plain TCP)
+    python client.py               connect to the server over TLS
 
 The menus are only a convenience. The server checks every request again, so
 changing this file does not give anyone more rights.
@@ -25,12 +24,10 @@ KEYS = HERE / "data" / "keys"
 class Connection:
     """Sends one JSON line per request and reads one JSON line back."""
 
-    def __init__(self, host, port, tls_cert=None):
+    def __init__(self, host, port, tls_cert):
         sock = socket.create_connection((host, port), timeout=30)
         try:
-            if tls_cert:
-                sock = security.client_tls_context(tls_cert).wrap_socket(
-                    sock, server_hostname=host)
+            sock = security.client_tls_context(tls_cert).wrap_socket(sock, server_hostname=host)
         except BaseException:
             sock.close()
             raise
@@ -293,47 +290,27 @@ def log_in(connection):
     return reply
 
 
-def lab_menu(connection):
-    """The injectable v1 functions, over the network."""
-    if ask("Try the weak v1 login (l) or v1 search (s)").lower() == "l":
-        reply = connection.request("v1_login", username=ask("Username"), password=ask("Password"))
-        print(f"  SQL: {reply.get('sql')}")
-        print(f"  {'LOGGED IN as ' + str(reply['user']) if reply.get('user') else 'Login refused'}")
-    else:
-        reply = connection.request("v1_search", student=ask("Student username"))
-        print(f"  SQL: {reply.get('sql')}")
-        table(reply.get("rows", []), {"student": "Student", "course": "Course", "marks": "Marks"})
-    if reply.get("error"):
-        print(f"  ! {reply['error']}")
-
-
 def main():
     parser = argparse.ArgumentParser(description="Secure Student Result System client")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int)
+    parser.add_argument("--port", type=int, default=5443)
     parser.add_argument("--cert", type=Path, default=KEYS / security.TLS_CERT,
                         help="the server's certificate (tls_cert.pem)")
     parser.add_argument("--public-key", type=Path, default=KEYS / security.SIGNING_PUBLIC,
                         help="public key for checking result sheets")
-    parser.add_argument("--lab-v1", action="store_true", help="INSECURE: plain TCP, lab only")
     args = parser.parse_args()
-    port = args.port or (5000 if args.lab_v1 else 5443)
-    if not args.lab_v1 and not args.cert.exists():
+    if not args.cert.exists():
         sys.exit(f"Server certificate not found: {args.cert}")
 
     connection = None
     try:
-        connection = Connection(args.host, port, None if args.lab_v1 else args.cert)
-        print(f"Connected to {args.host}:{port} "
-              + ("WITHOUT encryption (lab)" if args.lab_v1 else "over TLS"))
+        connection = Connection(args.host, args.port, args.cert)
+        print(f"Connected to {args.host}:{args.port} over TLS")
         while True:
-            options = "1 = log in, 0 = quit" + (", 9 = weak v1 demo" if args.lab_v1 else "")
-            choice = ask(f"\n{options}")
+            choice = ask("\n1 = log in, 0 = quit")
             if choice == "0":
                 return
-            if choice == "9" and args.lab_v1:
-                lab_menu(connection)
-            elif choice == "1" and (user := log_in(connection)):
+            if choice == "1" and (user := log_in(connection)):
                 Menu(connection, user, args.public_key).run()
     except ssl.SSLCertVerificationError as exc:
         sys.exit(f"The server's certificate is not trusted: {exc.verify_message}")
